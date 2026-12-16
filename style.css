@@ -172,3 +172,11 @@ button:focus-visible,select:focus-visible,input:focus-visible,a:focus-visible{ou
 .jelentes .nagy-szamok b{font-size:26px}
 .jelentes h2{font-size:16px;margin:12px 0 4px}
 .alaprajz:not(.kozel) .sfx{display:none}
+.resz-cim{margin:12px 0 6px;font:600 15px var(--display);color:var(--muted)}
+.elemek{list-style:none;margin:0;padding:0;border:1px solid var(--rule)}
+.elemek li{display:flex;align-items:center;gap:8px;padding:7px 8px;border-bottom:1px solid var(--rule)}
+.elemek li:last-child{border-bottom:0}
+.elemek .fok{width:14px;height:14px;flex:0 0 auto;margin:0}
+.elemek .enev{flex:1;min-width:0;line-height:1.25}
+.elemek .enev small{display:block;color:var(--muted);font-size:12.5px}
+.elemek select{font:14px var(--body);padding:6px;border:1px solid var(--rule);background:#fff;max-width:48%}

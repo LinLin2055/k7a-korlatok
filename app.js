@@ -124,6 +124,9 @@ const A = {
   em2d: 1, em3d: 0, aktiv: null, plan: {},
 };
 const fokOf = (id) => (A.st.allapot[id]?.f ?? 0);
+const elemKulcs = (id, i) => `${id}#${i}`;
+const elemFok = (id, i) => (A.st.elem?.[elemKulcs(id, i)]?.f ?? fokOf(id));
+const ELEMTIP = { S: 'Sarokelem', P: '3,00 m panel', V: 'Végdarab' };
 const lathatoFok = (f) => (A.szerep === 'megrendelo' && f > 0 && f < MEGRENDELO_ELREJT ? 0 : f);
 const fokNev = (f) => (A.szerep === 'megrendelo' && f < MEGRENDELO_ELREJT ? 'Gyártás / előkészítés alatt' : FOK[f].nev);
 const fokSzin = (f) => FOK[lathatoFok(f)].szin;
@@ -147,7 +150,7 @@ async function belepes(boritek, emlekezz) {
   for (const k of [...A.model.korlatok, ...A.model.tartalek]) A.korlat.set(k.id, k);
   const helyi = new URLSearchParams(location.search).has('helyi');
   A.tar = helyi ? new HelyiTar() : new GitHubTar(boritek);
-  if (helyi) window.korlatDebug = { A, H };   // csak a helyi próbához
+  window.korlatDebug = { A, H };   // hibakereséshez (a belépett felhasználó amúgy is látja ezeket az adatokat)
   if (emlekezz) localStorage.setItem('korlatkoveto-boritek', JSON.stringify(boritek));
   $('#belepes').hidden = true; $('#app').hidden = false;
   document.title = A.model.projekt.rovid;
@@ -205,14 +208,17 @@ async function kerNev() {
   return A.nev;
 }
 async function beallit(ids, f) {
-  ids = ids.filter((id) => fokOf(id) !== f);
+  ids = ids.filter((id) => fokOf(id) !== f || (A.korlat.get(id).elemek || []).some((_, i) => elemFok(id, i) !== f));
   if (!ids.length) return;
   if (!SZEREP[A.szerep].allithat.includes(f)) return uzen('Ezt a fokozatot ezzel a jelszóval nem lehet beállítani.', true);
   const nev = await kerNev();
   const most = new Date().toISOString();
   const valtoztat = (st) => {
     const elozo = {};
-    for (const id of ids) { elozo[id] = st.allapot[id]?.f ?? 0; st.allapot[id] = { f, at: most, by: nev }; }
+    for (const id of ids) {
+      elozo[id] = st.allapot[id]?.f ?? 0; st.allapot[id] = { f, at: most, by: nev };
+      if (st.elem) for (const kk of Object.keys(st.elem)) if (kk.startsWith(id + '#')) delete st.elem[kk];
+    }
     st.naplo.push({ t: most, by: nev, f, ids, elozo });
     if (st.naplo.length > 3000) st.naplo.splice(0, st.naplo.length - 3000);
     st.frissitve = most;
@@ -226,6 +232,23 @@ async function beallit(ids, f) {
   } catch (err) {
     A.st = regi; mindetRajzol(); uzen(err.message, true, 6000);
   }
+}
+
+async function beallitElem(id, i, f) {
+  if (!SZEREP[A.szerep].allithat.includes(f)) return uzen('Ezt a fokozatot ezzel a jelszóval nem lehet beállítani.', true);
+  const nev = await kerNev(), most = new Date().toISOString(), kk = elemKulcs(id, i);
+  const e = A.korlat.get(id).elemek[i];
+  const valtoztat = (st) => {
+    st.elem ||= {};
+    const elozo = st.elem[kk]?.f ?? (st.allapot[id]?.f ?? 0);
+    st.elem[kk] = { f, at: most, by: nev };
+    st.naplo.push({ t: most, by: nev, f, ids: [id], elem: `${e.nev}${e.tip === 'P' ? ' ' + e.kod : ''}`, elozo: { [kk]: elozo } });
+    st.frissitve = most;
+  };
+  const regi = JSON.parse(JSON.stringify(A.st));
+  valtoztat(A.st); mindetRajzol(); uzen('Mentés…', false, 20000);
+  try { A.st = await A.tar.ir(valtoztat); mindetRajzol(); uzen(`Mentve: ${e.nev} → ${FOK[f].nev}`); }
+  catch (err) { A.st = regi; mindetRajzol(); uzen(err.message, true, 6000); }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -301,9 +324,15 @@ function nyitKartya(id, fokusz = true) {
       <div><b>${t.alak}</b><span>alak</span></div>
     </div>
     <p class="most"><i class="fok" style="background:${fokSzin(f)}"></i><b>${fokNev(f)}</b>${a && A.szerep !== 'megrendelo' ? ` · ${a.by}, ${ido(a.at)}` : ''}</p>
-    ${lathato.length ? `<div class="fok-gombok">${lathato.map((x) => `<button data-fok="${x}" aria-pressed="${x === f}"><i class="fok" style="background:${FOK[x].szin}"></i>${FOK[x].nev}</button>`).join('')}</div>` : ''}
-    ${A.szerep !== 'megrendelo' && tort.length ? `<ul class="tortenet">${tort.map((n) => `<li>${ido(n.t)} · ${n.by}: ${FOK[n.f].nev}${n.ids.length > 1 ? ` (${n.ids.length} korláttal együtt)` : ''}</li>`).join('')}</ul>` : ''}`;
+    ${lathato.length ? `<p class="resz-cim">Az egész korlát:</p><div class="fok-gombok">${lathato.map((x) => `<button data-fok="${x}" aria-pressed="${x === f}"><i class="fok" style="background:${FOK[x].szin}"></i>${FOK[x].nev}</button>`).join('')}</div>` : ''}
+    ${(k.elemek || []).length ? `<p class="resz-cim">Elemenként – a korlát ${k.elemek.length} darabból áll${A.szerep !== 'megrendelo' ? ' (egy darab külön is állítható)' : ''}:</p>
+    <ol class="elemek">${k.elemek.map((e, i) => { const ef = elemFok(id, i);
+      return `<li><i class="fok" style="background:${fokSzin(ef)}"></i><span class="enev"><b>${e.tip === 'S' ? 'Sarokelem ' + e.kod : e.nev}</b>
+        <small>${e.tip === 'S' ? `rövid szár + ${Math.round(e.be * 100)} cm behajló vég` : e.tip === 'V' ? `kb. ${fmt(e.hossz, 2)} m – helyszíni mérés után` : `${fmt(e.hossz, 2)} m`}</small></span>
+        ${lathato.length ? `<select data-elem="${i}" aria-label="${e.nev} állapota">${lathato.map((x) => `<option value="${x}" ${x === ef ? 'selected' : ''}>${FOK[x].nev}</option>`).join('')}${lathato.includes(ef) ? '' : `<option value="" selected disabled>${fokNev(ef)}</option>`}</select>` : `<span class="halv">${fokNev(ef)}</span>`}</li>`; }).join('')}</ol>` : ''}
+    ${A.szerep !== 'megrendelo' && tort.length ? `<ul class="tortenet">${tort.map((n) => `<li>${ido(n.t)} · ${n.by}: ${n.elem ? n.elem + ' → ' : ''}${FOK[n.f].nev}${n.ids.length > 1 ? ` (${n.ids.length} korláttal együtt)` : ''}</li>`).join('')}</ul>` : ''}`;
   $$('#kartyaTartalom [data-fok]').forEach((b) => b.addEventListener('click', () => beallit([id], +b.dataset.fok)));
+  $$('#kartyaTartalom [data-elem]').forEach((sel) => sel.addEventListener('change', () => beallitElem(id, +sel.dataset.elem, +sel.value)));
   $('#kartya').hidden = false;
   if (fokusz) { H.kiemel(id); rajzol2d(); }
 }
@@ -473,28 +502,42 @@ const H = {
       tolt: new THREE.MeshStandardMaterial({ color: '#222', map: palca, transparent: true, side: THREE.DoubleSide, depthWrite: false }) };
     const KM = M.meta.korlat_mag;
     for (const k of M.korlatok) {
-      const e = M.emeletek.find((x) => x.em === k.em), keret = [], tolt = [];
-      for (const [x1, y1, x2, y2] of k.szak) {
-        const L = Math.hypot(x2 - x1, y2 - y1), put = (g) => szakaszra(g, x1, y1, x2, y2, e.z);
-        keret.push(put(new THREE.BoxGeometry(L + 0.08, 0.045, 0.085).translate(L / 2, KM - 0.03, 0)));   // kézléc 80×40
-        keret.push(put(new THREE.BoxGeometry(L, 0.04, 0.06).translate(L / 2, 0.14, 0)));                 // alsó keret
-        const n = Math.max(2, Math.round(L / 1.22) + 1);
-        for (let i = 0; i < n; i++) keret.push(put(new THREE.BoxGeometry(0.035, KM, 0.085).translate((L * i) / (n - 1), KM / 2, 0)));
-        const pl = new THREE.PlaneGeometry(L, 0.93); const uv = pl.attributes.uv;
-        for (let i = 0; i < uv.count; i++) uv.setX(i, uv.getX(i) * (L / 0.11));
-        tolt.push(put(pl.translate(L / 2, 0.16 + 0.465, 0)));
-      }
+      const e = M.emeletek.find((x) => x.em === k.em);
       const g = new THREE.Group(); g.userData.id = k.id; g.userData.em = k.em;
-      const mk = new THREE.Mesh(mergeGeometries(keret), this.anyag[0].keret);
-      const mt = new THREE.Mesh(mergeGeometries(tolt), this.anyag[0].tolt);
-      mk.castShadow = true; mk.userData.id = mt.userData.id = k.id; mt.renderOrder = 2;
-      g.add(mk, mt); sc.add(g); this.csoportok.set(k.id, g);
+      const elemek = (k.elemek && k.elemek.length) ? k.elemek : [{ szak: k.szak }];
+      elemek.forEach((el, ei) => {
+        const keret = [], tolt = [];
+        for (const [x1, y1, x2, y2] of el.szak) {
+          const L = Math.hypot(x2 - x1, y2 - y1); if (L < 0.02) continue;
+          const put = (gg) => szakaszra(gg, x1, y1, x2, y2, e.z);
+          keret.push(put(new THREE.BoxGeometry(L, 0.045, 0.085).translate(L / 2, KM - 0.03, 0)));   // kézléc 80×40
+          keret.push(put(new THREE.BoxGeometry(L, 0.04, 0.06).translate(L / 2, 0.14, 0)));         // alsó keret
+          const n = Math.max(2, Math.round(L / 1.22) + 1);
+          for (let i = 0; i < n; i++) keret.push(put(new THREE.BoxGeometry(0.035, KM, 0.085).translate((L * i) / (n - 1), KM / 2, 0)));
+          const pl = new THREE.PlaneGeometry(L, 0.93); const uv = pl.attributes.uv;
+          for (let i = 0; i < uv.count; i++) uv.setX(i, uv.getX(i) * (L / 0.11));
+          tolt.push(put(pl.translate(L / 2, 0.16 + 0.465, 0)));
+        }
+        if (!keret.length) return;
+        // homloklemezes toldás az elem elején (sötét lemez) – a szerelők látják, hol csatlakoznak a darabok
+        if (k.elemek && k.elemek.length > 1) {
+          const [x1, y1, x2, y2] = el.tip === 'S' ? el.szak[1] : el.szak[0];
+          const lap = new THREE.BoxGeometry(0.04, KM + 0.04, 0.17).translate(0, KM / 2, 0);
+          keret.push(szakaszra(lap, x1, y1, x2, y2, e.z));
+          if (el.tip === 'S') keret.push(szakaszra(new THREE.BoxGeometry(0.04, KM + 0.04, 0.17).translate(Math.hypot(x2 - x1, y2 - y1), KM / 2, 0), x1, y1, x2, y2, e.z));
+        }
+        const mk = new THREE.Mesh(mergeGeometries(keret), this.anyag[0].keret);
+        const mt = new THREE.Mesh(mergeGeometries(tolt), this.anyag[0].tolt);
+        mk.castShadow = true; mk.userData = mt.userData = { id: k.id, ei: k.elemek && k.elemek.length ? ei : -1 }; mt.renderOrder = 2;
+        g.add(mk, mt);
+      });
+      sc.add(g); this.csoportok.set(k.id, g);
       // sorszám-címke a korlát előtt
       const fo = k.szak.reduce((a, s) => (Math.hypot(s[2] - s[0], s[3] - s[1]) > Math.hypot(a[2] - a[0], a[3] - a[1]) ? s : a));
       const n = KIFELE[k.oldal] || [0, -1];
       const sp = new THREE.Sprite(new THREE.SpriteMaterial({ depthTest: true, transparent: true, sizeAttenuation: false }));
       sp.position.set((fo[0] + fo[2]) / 2 + n[0] * 1.3, e.z + 2.05, (fo[1] + fo[3]) / 2 + n[1] * 1.3);
-      sp.scale.set(0.074, 0.0325, 1); sp.userData.id = k.id;   // állandó képernyőméret sp.renderOrder = 5; sp.visible = false;
+      sp.scale.set(0.074, 0.0325, 1); sp.userData.id = k.id; sp.renderOrder = 5; sp.visible = false;   // állandó képernyőméret
       sc.add(sp); this.cimkek.set(k.id, { sp, k, f: -1 });
     }
     // alaprajz a kiválasztott emelet födémjén
@@ -577,10 +620,13 @@ const H = {
   },
   szinez() {
     for (const [id, g] of this.csoportok) {
-      let a = this.anyag[lathatoFok(fokOf(id))];
-      if (A.kijelolt.has(id)) a = this.jelolAnyag;
-      if (id === A.aktiv) a = this.kiemelAnyag;
-      g.children[0].material = a.keret; g.children[1].material = a.tolt;
+      for (let i = 0; i < g.children.length; i += 2) {
+        const ei = g.children[i].userData.ei;
+        let a = this.anyag[lathatoFok(ei >= 0 ? elemFok(id, ei) : fokOf(id))];
+        if (A.kijelolt.has(id)) a = this.jelolAnyag;
+        if (id === A.aktiv) a = this.kiemelAnyag;
+        g.children[i].material = a.keret; g.children[i + 1].material = a.tolt;
+      }
     }
   },
   kiemel() { if (this.kesz) this.szinez(); },
@@ -652,10 +698,15 @@ async function rajzol2d(ujEmelet = false) {
     const [nx, ny] = KI[k.oldal] || [0, -1];
     const tx = (fo[0] + fo[2]) / 2 + nx * 2.2, ty = (fo[1] + fo[3]) / 2 + ny * 2.2;
     const vonal = k.szak.map((s) => `<line x1="${s[0]}" y1="${s[1]}" x2="${s[2]}" y2="${s[3]}"/>`).join('');
+    const rov = (s, d) => { const L = Math.hypot(s[2] - s[0], s[3] - s[1]) || 1, ux = (s[2] - s[0]) / L * d, uy = (s[3] - s[1]) / L * d;
+      return `<line x1="${s[0] + ux}" y1="${s[1] + uy}" x2="${s[2] - ux}" y2="${s[3] - uy}"/>`; };
+    const elemVonal = (k.elemek && k.elemek.length > 1)
+      ? k.elemek.map((el, i) => `<g stroke="${fokSzin(elemFok(k.id, i))}" class="vl">${el.szak.map((s) => rov(s, Math.min(0.12, Math.hypot(s[2] - s[0], s[3] - s[1]) / 4))).join('')}</g>`).join('')
+      : `<g stroke="${sz}" class="vl">${vonal}</g>`;
     return `<g class="k" data-id="${k.id}">
       <g stroke="transparent" class="vt">${vonal}</g>
       ${akt || jel ? `<g stroke="${akt ? '#e65100' : '#1d2327'}" class="vk">${vonal}</g>` : ''}
-      <g stroke="${sz}" class="vl">${vonal}</g>
+      ${elemVonal}
       <text x="${tx}" y="${ty}" text-anchor="middle" dominant-baseline="middle" fill="#1d2327">${k.tipus}${mezo(k) ? `<tspan class="sfx" fill="#56616a"> ${mezo(k)}</tspan>` : ''}</text></g>`;
   }).join('');
 }
@@ -780,6 +831,12 @@ function osszesitoHtml(jelentes = false) {
     <h2>Emeletenként</h2>
     <div class="tab-doboz"><table class="tab racs"><thead><tr><th>Emelet</th>${fejFok}<th>felszerelve db</th><th>felszerelve kg</th></tr></thead><tbody>${emSor}</tbody></table></div>
     ${A.model.tartalek.length ? `<p class="al">+ ${A.model.tartalek.length} db tartalék (${A.model.tartalek.map((t) => 'LK_' + t.tipus).join(', ')}): megrendelve, de az alaprajzon nincs helye – egyeztetendő.</p>` : ''}
+    <h2>Elemek (gyártási darabok)</h2>
+    <p class="al">Egy korlát több darabból áll: sarokelem (L-alakú, a rövid szár a behajló véggel), 3,00 m-es panelek és a végdarab, ami helyszíni mérés után készül.</p>
+    <div class="tab-doboz"><table class="tab"><thead><tr><th>Elem</th><th>összesen</th>${(meg ? FOK.slice(MEGRENDELO_ELREJT) : FOK.slice(1)).map((f) => `<th><i class="fok" style="background:${f.szin}"></i>${f.nev.split(' ')[0]}</th>`).join('')}</tr></thead><tbody>${['S', 'P', 'V'].map((tp) => {
+      const lst = []; for (const k of A.model.korlatok) (k.elemek || []).forEach((e, i) => { if (e.tip === tp) lst.push(elemFok(k.id, i)); });
+      return `<tr><td>${ELEMTIP[tp]}</td><td>${lst.length}</td>${(meg ? FOK.slice(MEGRENDELO_ELREJT) : FOK.slice(1)).map((f) => `<td>${lst.filter((x) => x >= f.k).length}</td>`).join('')}</tr>`; }).join('')}</tbody></table></div>
+    <p class="al">Egy oszlop azt mutatja, hány elem érte el az adott fokozatot (vagy jutott tovább). A tartalék 104A elemei nincsenek benne.</p>
     <h2>Típusonként</h2>
     <div class="tab-doboz"><table class="tab"><thead><tr><th>Típus</th><th>alak</th><th>kézléc m/db</th><th>kg/db</th><th>db</th><th>felszerelve db</th><th>felszerelve kg</th></tr></thead><tbody>${tipSor}</tbody></table></div>
     ${alv}`;
@@ -809,6 +866,6 @@ async function jelentes() {
 function rajzolNaplo() {
   if (!A.model || A.szerep === 'megrendelo') return;
   const n = A.st.naplo.slice(-300).reverse();
-  $('#naplo').innerHTML = n.length ? `<ol>${n.map((x) => `<li><time>${ido(x.t)}</time><b>${x.by}</b>: ${x.ids.length === 1 ? x.ids[0] : x.ids.length + ' korlát'} → <i class="fok" style="background:${FOK[x.f].szin}"></i>${FOK[x.f].nev}</li>`).join('')}</ol>`
+  $('#naplo').innerHTML = n.length ? `<ol>${n.map((x) => `<li><time>${ido(x.t)}</time><b>${x.by}</b>: ${x.ids.length === 1 ? nev(A.korlat.get(x.ids[0]) || { tipus: x.ids[0], id: '' }) + (A.korlat.get(x.ids[0])?.em ? ` (${A.korlat.get(x.ids[0]).em}. em.)` : '') : x.ids.length + ' korlát'}${x.elem ? ', ' + x.elem : ''} → <i class="fok" style="background:${FOK[x.f].szin}"></i>${FOK[x.f].nev}</li>`).join('')}</ol>`
     : '<p>Még nincs jelölés.</p>';
 }
