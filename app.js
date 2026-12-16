@@ -555,6 +555,9 @@ const H = {
     this.r.setSize(d.clientWidth, d.clientHeight, false);
     this.r.domElement.style.width = '100%'; this.r.domElement.style.height = '100%';
     this.cam.aspect = d.clientWidth / d.clientHeight; this.cam.updateProjectionMatrix();
+    // a címke mérete a képernyő magasságához arányos – álló telefonon kisebb, hogy ne csússzanak egymásra
+    const f = Math.min(1, Math.max(0.6, this.cam.aspect / 1.3));
+    for (const x of this.cimkek.values()) x.sp.scale.set(0.074 * f, 0.0325 * f, 1);
   },
   alapNezet() {
     const k = this.kozep, tav = 118 * Math.max(1, Math.pow(1.45 / (this.cam.aspect || 1.6), 0.65));   // álló telefonon messzebbről
