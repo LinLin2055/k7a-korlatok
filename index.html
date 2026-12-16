@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="hu">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#1d2327">
+<title>Korlátkövető</title>
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{"imports":{"three":"./vendor/three.module.min.js"}}</script>
+</head>
+<body>
+
+<section id="belepes" class="belepes">
+  <form id="belepForm" class="belep-doboz" autocomplete="on">
+    <h1>Korlátkövető</h1>
+    <p class="al">Belépés jelszóval</p>
+    <label for="jelszo">Jelszó</label>
+    <input id="jelszo" name="password" type="password" autocomplete="current-password" required>
+    <label class="pipa"><input id="emlekezz" type="checkbox" checked> Maradjak belépve ezen az eszközön</label>
+    <button id="belepGomb" type="submit">Belépés</button>
+    <p id="belepHiba" class="hiba" role="alert"></p>
+  </form>
+</section>
+
+<div id="app" class="app" hidden>
+  <header class="fej">
+    <div class="fej-cim">
+      <h1 id="cim">K7 „A” – erkélykorlátok</h1>
+      <p id="kpi" class="kpi"></p>
+    </div>
+    <button id="menuGomb" class="menu-gomb" aria-haspopup="true" aria-expanded="false" aria-label="Menü">☰</button>
+    <div id="menu" class="menu" hidden>
+      <p id="menuKi" class="menu-ki"></p>
+      <button data-akcio="nev">Nevem módosítása</button>
+      <button data-akcio="frissit">Frissítés most</button>
+      <button data-akcio="kilep">Kilépés</button>
+    </div>
+  </header>
+
+  <nav class="fulek" aria-label="Nézetek">
+    <button data-nezet="haromd" aria-current="page">3D</button>
+    <button data-nezet="alaprajz">Alaprajz</button>
+    <button data-nezet="lista">Lista</button>
+    <button data-nezet="osszesito">Összesítő</button>
+    <button data-nezet="naplo" data-csak="admin szerelo">Napló</button>
+  </nav>
+
+  <main class="tartalom">
+    <section id="v-haromd" class="nezet">
+      <div id="haromdVaszon" class="haromd-vaszon"></div>
+      <div class="haromd-sav">
+        <div class="szegmens" id="emeletValaszto3d" role="group" aria-label="Emelet"></div>
+        <button id="nezetAlap" class="kis-gomb">Alapnézet</button>
+      </div>
+      <div id="jelmagyarazat" class="jelmagyarazat"></div>
+    </section>
+
+    <section id="v-alaprajz" class="nezet" hidden>
+      <div class="alaprajz-fej">
+        <div class="szegmens" id="emeletValaszto2d" role="group" aria-label="Emelet"></div>
+        <button id="kijeloloMod" class="kis-gomb" data-csak="admin szerelo" aria-pressed="false">Több kijelölése</button>
+      </div>
+      <div id="alaprajzDoboz" class="alaprajz-doboz">
+        <svg id="alaprajz" class="alaprajz" xmlns="http://www.w3.org/2000/svg"></svg>
+        <div class="nagyito">
+          <button data-zoom="1.6" aria-label="Nagyítás">+</button>
+          <button data-zoom="0.625" aria-label="Kicsinyítés">−</button>
+          <button data-zoom="0" aria-label="Teljes emelet">⤢</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="v-lista" class="nezet" hidden>
+      <div class="szurok">
+        <label>Emelet <select id="szEmelet"></select></label>
+        <label>Oldal <select id="szOldal"></select></label>
+        <label>Típus <select id="szTipus"></select></label>
+        <label>Állapot <select id="szAllapot"></select></label>
+      </div>
+      <p id="listaInfo" class="lista-info"></p>
+      <div class="tabla-doboz"><table id="lista" class="lista"></table></div>
+    </section>
+
+    <section id="v-osszesito" class="nezet" hidden>
+      <div id="osszesito" class="osszesito"></div>
+    </section>
+
+    <section id="v-naplo" class="nezet" hidden>
+      <div id="naplo" class="naplo"></div>
+    </section>
+  </main>
+
+  <div id="tomeges" class="tomeges" hidden>
+    <p id="tomegesSzoveg"></p>
+    <div id="tomegesGombok" class="fok-gombok"></div>
+    <button id="tomegesMegse" class="kis-gomb">Kijelölés törlése</button>
+  </div>
+
+  <aside id="kartya" class="kartya" hidden aria-live="polite">
+    <button id="kartyaZar" class="kartya-zar" aria-label="Bezárás">×</button>
+    <div id="kartyaTartalom"></div>
+  </aside>
+
+  <div id="uzenet" class="uzenet" role="status" hidden></div>
+
+  <dialog id="nevDialog" class="nev-dialog">
+    <form method="dialog">
+      <h2>Ki vagy?</h2>
+      <p>A neved a jelölések mellé kerül, hogy látszódjon, ki mit jelölt.</p>
+      <input id="nevMezo" required maxlength="40" autocomplete="name">
+      <menu><button value="ok">Mentés</button></menu>
+    </form>
+  </dialog>
+</div>
+
+<section id="jelentes" class="jelentes" hidden></section>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
