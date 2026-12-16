@@ -389,7 +389,6 @@ const H = {
     this.eszak();
     const c = this.c = new OrbitControls(this.cam, r.domElement);
     c.enableDamping = true; c.maxPolarAngle = Math.PI * 0.495; c.minDistance = 8; c.maxDistance = 400;
-    this.alapNezet();
     // kattintás (húzás nélkül) → korlát
     const ray = new THREE.Raycaster(), p = new THREE.Vector2(); let le = null;
     r.domElement.addEventListener('pointerdown', (e) => (le = [e.clientX, e.clientY]));
@@ -404,7 +403,7 @@ const H = {
     });
     new ResizeObserver(() => this.meret()).observe(doboz);
     $('#nezetAlap').addEventListener('click', () => this.alapNezet());
-    this.meret(); this.szinez();
+    this.meret(); this.alapNezet(); this.szinez();      // előbb a méret, hogy a kamera a képarányhoz igazodjon
     const lep = () => { requestAnimationFrame(lep); if (!$('#v-haromd').hidden) { c.update(); r.render(sc, this.cam); } };
     lep();
   },
