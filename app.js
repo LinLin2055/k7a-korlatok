@@ -3,6 +3,7 @@
 // Az állapotok a GitHub tárház „adat” ágán, a status.enc fájlban (minden jelölés egy commit).
 import * as THREE from 'three';
 import { OrbitControls } from './vendor/OrbitControls.js';
+import { mergeGeometries } from './vendor/BufferGeometryUtils.js';
 
 // ---------------------------------------------------------------------------------------------------------------
 // állapotfokozatok
@@ -126,7 +127,7 @@ const lathatoFok = (f) => (A.szerep === 'megrendelo' && f > 0 && f < MEGRENDELO_
 const fokNev = (f) => (A.szerep === 'megrendelo' && f < MEGRENDELO_ELREJT ? 'Gyártás / előkészítés alatt' : FOK[f].nev);
 const fokSzin = (f) => FOK[lathatoFok(f)].szin;
 const tipus = (k) => A.model.tipusok[k.tipus];
-const cim = (k) => k.em ? `${k.em}. emelet · LK_${k.tipus}${k.id.split('-')[2] ? ' ' + k.id.split('-')[2] : ''}` : `LK_${k.tipus} – tartalék`;
+const cim = (k) => k.em ? `${k.szam} · LK_${k.tipus}${k.id.split('-')[2] ? ' ' + k.id.split('-')[2] : ''}` : `LK_${k.tipus} – tartalék`;
 
 function uzen(sz, hiba = false, mp = 2600) {
   const u = $('#uzenet'); u.textContent = sz; u.classList.toggle('hiba', hiba); u.hidden = false;
@@ -282,7 +283,7 @@ function nyitKartya(id, fokusz = true) {
   const lathato = A.szerep === 'megrendelo' ? [] : lehet;
   $('#kartyaTartalom').innerHTML = `
     <h2>${cim(k)}</h2>
-    <p class="hely">${k.hely}${k.potolva ? ' · a rajzon nincs felirata' : ''}</p>
+    <p class="hely">${k.em ? k.em + '. emelet, ' : ''}${k.hely}${k.potolva ? ' · a rajzon nincs felirata' : ''}</p>
     <div class="adatok">
       <div><b>${fmt(t.hossz, 2)}</b><span>m kézléc</span></div>
       <div><b>${fmt(t.kg, 1)}</b><span>kg</span></div>
@@ -321,75 +322,178 @@ $('#kijeloloMod').addEventListener('click', (e) => {
 });
 
 // ---------------------------------------------------------------------------------------------------------------
-// 3D nézet
+// 3D nézet – épület (homlokzat ablakokkal, födémek, erkélyválaszfalak, attika), korlátok (kézléc, oszlopok, pálcasor),
+// minden korlát mellett a sorszáma (pl. 3-07)
+const KIFELE = { Ny: [-1, 0], U: [1, 0], 'É': [0, -1], 'ÉU': [0, 1], D: [0, 1] };   // kifelé mutató irány (x, y)
+function vaszonTex(w, h, rajz, ismetel = true) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h; rajz(c.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  if (ismetel) t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  return t;
+}
+function sotetit(hex, f) { const c = new THREE.Color(hex); c.multiplyScalar(f); return c; }
+// egy doboz vagy sík elhelyezése egy szakasz mentén: helyi x = a szakasz iránya
+function szakaszra(geo, x1, y1, x2, y2, z) {
+  const m = new THREE.Matrix4().makeRotationY(-Math.atan2(y2 - y1, x2 - x1));
+  m.setPosition(x1, z, y1);
+  return geo.applyMatrix4(m);
+}
 const H = {
-  kesz: false, csoportok: new Map(), anyag: {}, emeletek: [],
+  kesz: false, csoportok: new Map(), cimkek: new Map(), emeletek: [], anyag: {},
   indit() {
     if (this.kesz) { this.meret(); return; }
     this.kesz = true;
     const doboz = $('#haromdVaszon');
     const r = this.r = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
     r.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.05;
+    r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFSoftShadowMap;
     doboz.appendChild(r.domElement);
     const sc = this.sc = new THREE.Scene();
-    sc.background = new THREE.Color('#dfe3e6');
-    this.cam = new THREE.PerspectiveCamera(40, 1, 0.5, 2000);
-    sc.add(new THREE.HemisphereLight('#ffffff', '#9aa3a9', 1.6));
-    const nap = new THREE.DirectionalLight('#ffffff', 1.6); nap.position.set(-60, 120, -40); sc.add(nap);
-    const M = A.model, tet = M.meta.szint1 + 7 * M.meta.emeletmag;
-    // a modell közepe
-    let xs = [], ys = [];
-    for (const t of M.tomeg) { xs.push(t.x0, t.x1); ys.push(t.y0, t.y1); }
-    this.kozep = new THREE.Vector3((Math.min(...xs) + Math.max(...xs)) / 2, tet / 2, (Math.min(...ys) + Math.max(...ys)) / 2);
-    // talaj
-    const talaj = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshLambertMaterial({ color: '#cfd5d8' }));
-    talaj.rotation.x = -Math.PI / 2; talaj.position.set(this.kozep.x, -0.02, this.kozep.z); sc.add(talaj);
-    // tömeg: földszint + 7 emelet; a homlokzat a korlátvonaltól 1,8 m-re beljebb
-    const BE = 1.8, falAnyag = new THREE.MeshLambertMaterial({ color: '#f6f4f0' });
-    const fodemAnyag = new THREE.MeshLambertMaterial({ color: '#d3d7da' });
-    const szintek = [{ em: 0, z: 0, mag: M.meta.szint1 }, ...M.emeletek.map((e) => ({ em: e.em, z: e.z, mag: M.meta.emeletmag }))];
+    sc.background = vaszonTex(2, 256, (x, w, h) => { const g = x.createLinearGradient(0, 0, 0, h);
+      g.addColorStop(0, '#7fa7cf'); g.addColorStop(0.55, '#c3d6e6'); g.addColorStop(1, '#eef2f3'); x.fillStyle = g; x.fillRect(0, 0, w, h); }, false);
+    sc.fog = new THREE.Fog('#e3eaee', 260, 900);
+    this.cam = new THREE.PerspectiveCamera(40, 1, 0.3, 3000);
+    sc.add(new THREE.HemisphereLight('#dce9f5', '#8c8f84', 1.25));
+    const M = A.model, ME = M.meta.emeletmag, tet = M.meta.szint1 + 7 * ME;
+    const [E, W] = M.tomeg;                       // E: északi tömb, W: nyugati szárny (ugyanattól az északi vonaltól)
+    const X = E.x1, YE = E.y1, XU = W.x1, YD = W.y1;
+    this.kozep = new THREE.Vector3(X / 2, tet / 2, YD / 2);
+    const nap = new THREE.DirectionalLight('#fff3df', 2.4);
+    nap.position.set(this.kozep.x - 70, 120, this.kozep.z - 90); nap.target.position.copy(this.kozep);
+    nap.castShadow = true; nap.shadow.mapSize.set(2048, 2048); nap.shadow.bias = -0.0004; nap.shadow.normalBias = 0.03;
+    Object.assign(nap.shadow.camera, { left: -80, right: 80, top: 80, bottom: -80, near: 10, far: 400 });
+    sc.add(nap, nap.target);
+
+    // talaj: zöld környezet + burkolt sáv az épület körül
+    const talaj = new THREE.Mesh(new THREE.PlaneGeometry(900, 900), new THREE.MeshLambertMaterial({ color: '#a7b29a' }));
+    talaj.rotation.x = -Math.PI / 2; talaj.position.set(this.kozep.x, -0.05, this.kozep.z); talaj.receiveShadow = true; sc.add(talaj);
+    const jarda = new THREE.Mesh(new THREE.PlaneGeometry(X + 16, YD + 16), new THREE.MeshLambertMaterial({ color: '#d3d1cb' }));
+    jarda.rotation.x = -Math.PI / 2; jarda.position.set(X / 2, -0.02, YD / 2); jarda.receiveShadow = true; sc.add(jarda);
+
+    // homlokzat-textúra: egy 3 m-es ablakos/erkélyajtós mező
+    const homlok = vaszonTex(256, 256, (x, w, h) => {
+      x.fillStyle = '#ebe6dd'; x.fillRect(0, 0, w, h);
+      x.fillStyle = '#ddd6ca'; x.fillRect(0, h - 10, w, 10);
+      const g = x.createLinearGradient(0, 40, 0, 220); g.addColorStop(0, '#8aa2b3'); g.addColorStop(1, '#465867');
+      x.fillStyle = g; x.fillRect(54, 40, 148, 178);
+      x.strokeStyle = '#343b40'; x.lineWidth = 7; x.strokeRect(54, 40, 148, 178);
+      x.lineWidth = 4; x.beginPath(); x.moveTo(128, 40); x.lineTo(128, 218); x.stroke();
+      x.fillStyle = 'rgba(255,255,255,.18)'; x.fillRect(62, 48, 30, 160);
+    });
+    const falAnyag = new THREE.MeshStandardMaterial({ map: homlok, roughness: 0.92, side: THREE.DoubleSide });
+    const fodemAnyag = new THREE.MeshStandardMaterial({ color: '#cbc7bf', roughness: 0.95 });
+    const valaszAnyag = new THREE.MeshStandardMaterial({ color: '#e3ddd2', roughness: 0.95 });
+    const tetoAnyag = new THREE.MeshStandardMaterial({ color: '#8e9396', roughness: 1 });
+    const BE = 1.8;
+    // az „L” alakú külső körvonal, a homlokzat ettől 1,8 m-rel beljebb (erkélyek)
+    const kontur = [[0, 0], [X, 0], [X, YE], [XU, YE], [XU, YD], [0, YD]];
+    const belso = [[BE, BE], [X - BE, BE], [X - BE, YE - BE], [XU - BE, YE - BE], [XU - BE, YD - BE], [BE, YD - BE]];
+    const lapok = [{ x0: 0, x1: X, y0: 0, y1: YE }, { x0: 0, x1: XU, y0: YE, y1: YD }];   // átfedés nélkül (nincs villódzás)
+    const fal = (x1, y1, x2, y2, z, mag) => {
+      const L = Math.hypot(x2 - x1, y2 - y1), n = Math.max(1, Math.round(L / 3));
+      const geo = new THREE.PlaneGeometry(L, mag); const uv = geo.attributes.uv;
+      for (let i = 0; i < uv.count; i++) uv.setX(i, uv.getX(i) * n);
+      geo.translate(L / 2, mag / 2, 0);
+      const m = new THREE.Mesh(szakaszra(geo, x1, y1, x2, y2, z), falAnyag);
+      m.castShadow = m.receiveShadow = true; m.userData.fal = true; return m;
+    };
+    // erkélyválaszfalak a korlátok végein (a korlátvonaltól a homlokzatig)
+    const valaszfal = {};
+    for (const k of M.korlatok) {
+      const n = KIFELE[k.oldal]; if (!n) continue;
+      for (const s of k.szak) {
+        const vizsz = Math.abs(s[3] - s[1]) < 0.01;
+        if (vizsz !== (n[0] === 0)) continue;              // csak a homlokzattal párhuzamos szakasz végein
+        for (const [px, py] of [[s[0], s[1]], [s[2], s[3]]]) {
+          const kulcs = `${k.em}:${px.toFixed(1)}:${py.toFixed(1)}`;
+          (valaszfal[k.em] ||= new Map()).set(kulcs, [px, py, n]);
+        }
+      }
+    }
+    const szintek = [{ em: 0, z: 0, mag: M.meta.szint1 }, ...M.emeletek.map((e) => ({ em: e.em, z: e.z, mag: ME }))];
+    const dobozGeo = new THREE.BoxGeometry(1, 1, 1);
     for (const sz of szintek) {
       const g = new THREE.Group(); g.userData.em = sz.em;
-      for (const t of M.tomeg) {
-        const w = t.x1 - t.x0, d = t.y1 - t.y0;
-        const fodem = new THREE.Mesh(new THREE.BoxGeometry(w, 0.28, d), fodemAnyag);
-        fodem.position.set((t.x0 + t.x1) / 2, sz.z - 0.14, (t.y0 + t.y1) / 2); g.add(fodem);
-        const fal = new THREE.Mesh(new THREE.BoxGeometry(Math.max(w - 2 * BE, 1), sz.mag - 0.3, Math.max(d - 2 * BE, 1)), falAnyag);
-        fal.position.set((t.x0 + t.x1) / 2, sz.z + (sz.mag - 0.3) / 2, (t.y0 + t.y1) / 2); g.add(fal);
+      for (const l of lapok) {
+        const f = new THREE.Mesh(new THREE.BoxGeometry(l.x1 - l.x0, 0.3, l.y1 - l.y0), fodemAnyag);
+        f.position.set((l.x0 + l.x1) / 2, sz.z - 0.15, (l.y0 + l.y1) / 2); f.castShadow = f.receiveShadow = true; g.add(f);
+      }
+      for (let i = 0; i < belso.length; i++) {
+        const [a, b] = [belso[i], belso[(i + 1) % belso.length]];
+        g.add(fal(a[0], a[1], b[0], b[1], sz.z, sz.mag - 0.3));
+      }
+      const vf = [...(valaszfal[sz.em]?.values() || [])];
+      if (vf.length) {
+        const im = new THREE.InstancedMesh(dobozGeo, valaszAnyag, vf.length), mx = new THREE.Matrix4();
+        vf.forEach(([px, py, n], i) => {
+          const hossz = BE, cx = px - n[0] * hossz / 2, cy = py - n[1] * hossz / 2;
+          mx.compose(new THREE.Vector3(cx, sz.z + (sz.mag - 0.3) / 2, cy), new THREE.Quaternion(),
+            new THREE.Vector3(n[0] ? hossz : 0.2, sz.mag - 0.3, n[0] ? 0.2 : hossz));
+          im.setMatrixAt(i, mx);
+        });
+        im.castShadow = im.receiveShadow = true; g.add(im);
       }
       sc.add(g); this.emeletek.push(g);
     }
+    // tető + attika a külső körvonalon
     const teto = new THREE.Group(); teto.userData.em = 8;
-    for (const t of M.tomeg) {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(t.x1 - t.x0 - 2 * BE, 0.4, t.y1 - t.y0 - 2 * BE), fodemAnyag);
-      m.position.set((t.x0 + t.x1) / 2, tet, (t.y0 + t.y1) / 2); teto.add(m);
+    for (const l of lapok) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(l.x1 - l.x0, 0.4, l.y1 - l.y0), tetoAnyag);
+      m.position.set((l.x0 + l.x1) / 2, tet + 0.2, (l.y0 + l.y1) / 2); m.castShadow = m.receiveShadow = true; teto.add(m);
+    }
+    for (let i = 0; i < kontur.length; i++) {
+      const [a, b] = [kontur[i], kontur[(i + 1) % kontur.length]], L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      const geo = new THREE.BoxGeometry(L + 0.25, 1.0, 0.25); geo.translate(L / 2, 0.9, 0);
+      const m = new THREE.Mesh(szakaszra(geo, a[0], a[1], b[0], b[1], tet), fodemAnyag); m.castShadow = true; teto.add(m);
     }
     sc.add(teto); this.emeletek.push(teto);
-    // korlátok
-    for (const f of FOK) this.anyag[f.k] = new THREE.MeshLambertMaterial({ color: f.szin });
-    this.kiemelAnyag = new THREE.MeshLambertMaterial({ color: '#e65100', emissive: '#7a2b00' });
-    this.jelolAnyag = new THREE.MeshLambertMaterial({ color: '#1d2327' });
-    const mag = M.meta.korlat_mag, vas = 0.32;
+
+    // korlátok: kézléc + alsó él + oszlopok (keret) és pálcasor (átlátszó textúra), fokozat szerinti színnel
+    const palca = vaszonTex(32, 8, (x, w, h) => { x.clearRect(0, 0, w, h); x.fillStyle = '#fff'; x.fillRect(10, 0, 12, h); });
+    for (const f of FOK) {
+      this.anyag[f.k] = {
+        keret: new THREE.MeshStandardMaterial({ color: sotetit(f.szin, 0.8), metalness: 0.35, roughness: 0.55 }),
+        tolt: new THREE.MeshStandardMaterial({ color: f.szin, map: palca, transparent: true, side: THREE.DoubleSide, depthWrite: false, metalness: 0.2, roughness: 0.6 }),
+      };
+    }
+    this.kiemelAnyag = { keret: new THREE.MeshStandardMaterial({ color: '#e65100', emissive: '#a33a00' }),
+      tolt: new THREE.MeshStandardMaterial({ color: '#ff7a1a', emissive: '#a33a00', map: palca, transparent: true, side: THREE.DoubleSide, depthWrite: false }) };
+    this.jelolAnyag = { keret: new THREE.MeshStandardMaterial({ color: '#111' }),
+      tolt: new THREE.MeshStandardMaterial({ color: '#222', map: palca, transparent: true, side: THREE.DoubleSide, depthWrite: false }) };
+    const KM = M.meta.korlat_mag;
     for (const k of M.korlatok) {
-      const e = M.emeletek.find((x) => x.em === k.em), g = new THREE.Group();
-      g.userData.id = k.id; g.userData.em = k.em;
+      const e = M.emeletek.find((x) => x.em === k.em), keret = [], tolt = [];
       for (const [x1, y1, x2, y2] of k.szak) {
-        const hossz = Math.hypot(x2 - x1, y2 - y1);
-        const m = new THREE.Mesh(new THREE.BoxGeometry(hossz + vas, mag, vas), this.anyag[0]);
-        m.position.set((x1 + x2) / 2, e.z + mag / 2, (y1 + y2) / 2);
-        m.rotation.y = -Math.atan2(y2 - y1, x2 - x1);
-        m.userData.id = k.id; g.add(m);
+        const L = Math.hypot(x2 - x1, y2 - y1), put = (g) => szakaszra(g, x1, y1, x2, y2, e.z);
+        keret.push(put(new THREE.BoxGeometry(L + 0.08, 0.045, 0.085).translate(L / 2, KM - 0.03, 0)));   // kézléc 80×40
+        keret.push(put(new THREE.BoxGeometry(L, 0.04, 0.06).translate(L / 2, 0.14, 0)));                 // alsó keret
+        const n = Math.max(2, Math.round(L / 1.22) + 1);
+        for (let i = 0; i < n; i++) keret.push(put(new THREE.BoxGeometry(0.035, KM, 0.085).translate((L * i) / (n - 1), KM / 2, 0)));
+        const pl = new THREE.PlaneGeometry(L, 0.93); const uv = pl.attributes.uv;
+        for (let i = 0; i < uv.count; i++) uv.setX(i, uv.getX(i) * (L / 0.11));
+        tolt.push(put(pl.translate(L / 2, 0.16 + 0.465, 0)));
       }
-      sc.add(g); this.csoportok.set(k.id, g);
+      const g = new THREE.Group(); g.userData.id = k.id; g.userData.em = k.em;
+      const mk = new THREE.Mesh(mergeGeometries(keret), this.anyag[0].keret);
+      const mt = new THREE.Mesh(mergeGeometries(tolt), this.anyag[0].tolt);
+      mk.castShadow = true; mk.userData.id = mt.userData.id = k.id; mt.renderOrder = 2;
+      g.add(mk, mt); sc.add(g); this.csoportok.set(k.id, g);
+      // sorszám-címke a korlát előtt
+      const fo = k.szak.reduce((a, s) => (Math.hypot(s[2] - s[0], s[3] - s[1]) > Math.hypot(a[2] - a[0], a[3] - a[1]) ? s : a));
+      const n = KIFELE[k.oldal] || [0, -1];
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ depthTest: true, transparent: true, sizeAttenuation: false }));
+      sp.position.set((fo[0] + fo[2]) / 2 + n[0] * 1.3, e.z + 2.05, (fo[1] + fo[3]) / 2 + n[1] * 1.3);
+      sp.scale.set(0.074, 0.0325, 1); sp.userData.id = k.id;   // állandó képernyőméret sp.renderOrder = 5; sp.visible = false;
+      sc.add(sp); this.cimkek.set(k.id, { sp, k, f: -1 });
     }
     // alaprajz a kiválasztott emelet födémjén
-    this.planSik = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.85 }));
+    this.planSik = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.9 }));
     this.planSik.rotation.x = -Math.PI / 2; this.planSik.visible = false; sc.add(this.planSik);
-    // északi nyíl
     this.eszak();
     const c = this.c = new OrbitControls(this.cam, r.domElement);
-    c.enableDamping = true; c.maxPolarAngle = Math.PI * 0.495; c.minDistance = 8; c.maxDistance = 400;
-    // kattintás (húzás nélkül) → korlát
+    c.enableDamping = true; c.maxPolarAngle = Math.PI * 0.49; c.minDistance = 4; c.maxDistance = 600;
+    // koppintás (húzás nélkül) → korlát
     const ray = new THREE.Raycaster(), p = new THREE.Vector2(); let le = null;
     r.domElement.addEventListener('pointerdown', (e) => (le = [e.clientX, e.clientY]));
     r.domElement.addEventListener('pointerup', (e) => {
@@ -397,25 +501,53 @@ const H = {
       const b = r.domElement.getBoundingClientRect();
       p.set(((e.clientX - b.left) / b.width) * 2 - 1, -((e.clientY - b.top) / b.height) * 2 + 1);
       ray.setFromCamera(p, this.cam);
-      const cel = [...this.csoportok.values()].filter((g) => g.visible).flatMap((g) => g.children);
+      const cel = [...[...this.csoportok.values()].filter((g) => g.visible).flatMap((g) => g.children),
+        ...[...this.cimkek.values()].filter((x) => x.sp.visible).map((x) => x.sp)];
       const hit = ray.intersectObjects(cel, false)[0];
       if (hit) kattKorlat(hit.object.userData.id);
     });
     new ResizeObserver(() => this.meret()).observe(doboz);
-    $('#nezetAlap').addEventListener('click', () => this.alapNezet());
+    $('#nezetAlap').addEventListener('click', () => { $$('#emeletValaszto3d button').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.em === '0'))); A.em3d = 0; this.emelet(0); });
     this.meret(); this.alapNezet(); this.szinez();      // előbb a méret, hogy a kamera a képarányhoz igazodjon
-    const lep = () => { requestAnimationFrame(lep); if (!$('#v-haromd').hidden) { c.update(); r.render(sc, this.cam); } };
+    const lep = () => {
+      requestAnimationFrame(lep);
+      if ($('#v-haromd').hidden) return;
+      c.update(); this.cimkeLathato(); r.render(sc, this.cam);
+    };
     lep();
   },
+  cimkeRajz(x) {
+    const f = lathatoFok(fokOf(x.k.id)), akt = x.k.id === A.aktiv;
+    const kulcs = f * 10 + (akt ? 1 : 0); if (x.f === kulcs) return; x.f = kulcs;
+    const t = vaszonTex(256, 112, (g, w, h) => {
+      g.fillStyle = akt ? '#e65100' : '#ffffff'; g.strokeStyle = '#1d2327'; g.lineWidth = 4;
+      g.beginPath(); g.roundRect(3, 3, w - 6, h - 6, 14); g.fill(); g.stroke();
+      g.fillStyle = FOK[f].szin; g.fillRect(5, 5, 22, h - 10);
+      g.fillStyle = akt ? '#fff' : '#1d2327'; g.textAlign = 'center'; g.textBaseline = 'alphabetic';
+      g.font = 'bold 58px Arial, Helvetica, sans-serif'; g.fillText(x.k.szam, 142, 62);
+      g.font = 'bold 25px Arial, Helvetica, sans-serif'; g.fillStyle = akt ? '#fff' : '#56616a';
+      g.fillText(`${x.k.tipus}${x.k.id.split('-')[2] ? ' ' + x.k.id.split('-')[2] : ''}`, 142, 96);
+    }, false);
+    x.sp.material.map?.dispose(); x.sp.material.map = t; x.sp.material.needsUpdate = true;
+  },
+  cimkeLathato() {
+    // egy emelet kiválasztásakor annak minden címkéje látszik; teljes nézetben csak a közeliek (ne legyen zsúfolt)
+    const cp = this.cam.position;
+    for (const x of this.cimkek.values()) {
+      const g = this.csoportok.get(x.k.id);
+      const lat = g.visible && (A.em3d ? x.k.em === A.em3d : cp.distanceTo(x.sp.position) < 42);
+      if (lat) this.cimkeRajz(x);
+      x.sp.visible = lat;
+    }
+  },
   eszak() {
-    // a tervlap bal oldala nyugat, az észak kb. 15°-kal jobbra dől: a nyíl a lap „fel” irányától 15°-ra jobbra
+    // a tervlap bal oldala nyugat, az észak kb. 15°-kal jobbra dől
     const sz = A.model.meta.eszak_szog * Math.PI / 180, g = new THREE.Group();
     const nyil = new THREE.Mesh(new THREE.ConeGeometry(2.2, 6, 3), new THREE.MeshLambertMaterial({ color: '#e65100' }));
     nyil.rotation.x = -Math.PI / 2; g.add(nyil);
     g.rotation.y = -sz; g.position.set(-14, 0.3, -12); this.sc.add(g);
-    const cv = document.createElement('canvas'); cv.width = cv.height = 128; const x = cv.getContext('2d');
-    x.fillStyle = '#1d2327'; x.font = 'bold 96px Arial'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('É', 64, 70);
-    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(cv) }));
+    const t = vaszonTex(128, 128, (x) => { x.fillStyle = '#1d2327'; x.font = 'bold 96px Arial'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('É', 64, 70); }, false);
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: t }));
     sp.scale.set(5, 5, 1); sp.position.set(-14 + Math.sin(sz) * 8, 3, -12 - Math.cos(sz) * 8); this.sc.add(sp);
   },
   meret() {
@@ -427,7 +559,7 @@ const H = {
   alapNezet() {
     const k = this.kozep, tav = 118 * Math.max(1, Math.pow(1.45 / (this.cam.aspect || 1.6), 0.65));   // álló telefonon messzebbről
     this.cam.up.set(0, 1, 0);
-    this.cam.position.set(k.x - tav * 0.70, k.y + tav * 0.30, k.z - tav * 0.62);  // északnyugatról, enyhén felülről
+    this.cam.position.set(k.x - tav * 0.70, k.y + tav * 0.26, k.z - tav * 0.62);  // északnyugatról, enyhén felülről
     this.c.target.copy(k); this.c.update();
   },
   szinez() {
@@ -435,32 +567,34 @@ const H = {
       let a = this.anyag[lathatoFok(fokOf(id))];
       if (A.kijelolt.has(id)) a = this.jelolAnyag;
       if (id === A.aktiv) a = this.kiemelAnyag;
-      g.children.forEach((m) => (m.material = a));
+      g.children[0].material = a.keret; g.children[1].material = a.tolt;
     }
   },
   kiemel() { if (this.kesz) this.szinez(); },
   async emelet(em) {
     for (const g of this.emeletek) g.visible = !em || g.userData.em <= em;
     for (const g of this.csoportok.values()) g.visible = !em || g.userData.em <= em;
-    // a kiválasztott emelet fala átlátszik, hogy a korlátok és az alaprajz látszódjon
-    for (const g of this.emeletek) g.children.forEach((m, i) => { if (i % 2 === 1) m.visible = !(em && g.userData.em === em); });
+    // a kiválasztott emelet homlokzata eltűnik, hogy a korlátok, a számok és az alaprajz látszódjanak
+    for (const g of this.emeletek) g.children.forEach((m) => { if (m.userData.fal) m.visible = !(em && g.userData.em === em); });
     this.planSik.visible = false;
     if (!em) { this.alapNezet(); return; }
     const e = A.model.emeletek.find((x) => x.em === em), p = e.plan;
+    // felülről, kissé délről: észak felül, nyugat balra – mint az alaprajzon
+    const k = this.kozep, tav = 128 * Math.max(1, Math.pow(1.1 / (this.cam.aspect || 1.6), 0.75));
+    this.cam.up.set(0, 1, 0);
+    this.c.target.set(k.x, e.z, k.z);
+    this.cam.position.set(k.x, e.z + tav * 0.95, k.z + tav * 0.30);
+    this.c.update();
     const url = await planUrl(em);
     new THREE.TextureLoader().load(url, (tx) => {
       tx.colorSpace = THREE.SRGBColorSpace;
       this.planSik.material.map = tx; this.planSik.material.needsUpdate = true;
       this.planSik.scale.set(p.x1 - p.x0, p.y1 - p.y0, 1);
-      this.planSik.position.set((p.x0 + p.x1) / 2, e.z + 0.03, (p.y0 + p.y1) / 2);
+      this.planSik.position.set((p.x0 + p.x1) / 2, e.z + 0.02, (p.y0 + p.y1) / 2);
       this.planSik.visible = A.em3d === em;
     });
-    const k = this.kozep;
-    this.c.target.set(k.x, e.z, k.z);
-    this.cam.position.set(k.x - 45, e.z + 85, k.z + 10);
-    this.c.update();
   },
-  kep() { if (!this.kesz) return null; this.r.render(this.sc, this.cam); return this.r.domElement.toDataURL('image/jpeg', 0.9); },
+  kep() { if (!this.kesz) return null; this.cimkeLathato(); this.r.render(this.sc, this.cam); return this.r.domElement.toDataURL('image/jpeg', 0.9); },
 };
 async function planUrl(em) {
   if (!A.plan[em]) {
@@ -509,7 +643,7 @@ async function rajzol2d(ujEmelet = false) {
       <g stroke="transparent" class="vt">${vonal}</g>
       ${akt || jel ? `<g stroke="${akt ? '#e65100' : '#1d2327'}" class="vk">${vonal}</g>` : ''}
       <g stroke="${sz}" class="vl">${vonal}</g>
-      <text x="${tx}" y="${ty}" text-anchor="middle" dominant-baseline="middle" fill="#1d2327">${k.tipus}${k.id.split('-')[2] ? `<tspan class="sfx"> ${k.id.split('-')[2]}</tspan>` : ''}</text></g>`;
+      <text x="${tx}" y="${ty}" text-anchor="middle" dominant-baseline="middle" fill="#1d2327">${k.szam}<tspan class="sfx" fill="#56616a"> ${k.tipus}${k.id.split('-')[2] ? ' ' + k.id.split('-')[2] : ''}</tspan></text></g>`;
   }).join('');
 }
 (() => {
@@ -561,20 +695,24 @@ function epitSzurok() {
   const fokok = A.szerep === 'megrendelo' ? [[0, 'gyártás / előkészítés alatt'], ...FOK.slice(MEGRENDELO_ELREJT).map((f) => [f.k, f.nev])] : FOK.map((f) => [f.k, f.nev]);
   $('#szAllapot').innerHTML = opt('', 'mind') + fokok.map(([k, n]) => opt(k, n)).join('');
   $$('.szurok select').forEach((s) => s.addEventListener('change', rajzolLista));
+  $('#szKeres').addEventListener('input', rajzolLista);
 }
 function szurt() {
   const e = $('#szEmelet').value, o = $('#szOldal').value, t = $('#szTipus').value, f = $('#szAllapot').value;
+  const q = $('#szKeres').value.trim().toLowerCase().replace(/\s+/g, '');
   return [...A.korlat.values()].filter((k) => (e === '' || k.em === +e) && (o === '' || k.oldal === o) && (t === '' || k.tipus === t)
-    && (f === '' || lathatoFok(fokOf(k.id)) === +f));
+    && (f === '' || lathatoFok(fokOf(k.id)) === +f)
+    && (!q || k.szam.toLowerCase().includes(q) || (k.tipus + (k.id.split('-')[2] || '')).toLowerCase().includes(q)))
+    .sort((a, b) => (a.em || 99) - (b.em || 99) || a.szam.localeCompare(b.szam));
 }
 function rajzolLista() {
   if (!A.model) return;
   const ks = szurt(), ir = A.szerep !== 'megrendelo', o = osszeg((k) => ks.includes(k));
   $('#listaInfo').textContent = `${ks.length} korlát · ${fmt(o.fm, 1)} m · ${fmt(o.kg)} kg` + (ir ? ' · jelöld be, amelyikeket egyszerre akarod állítani' : '');
-  $('#lista').innerHTML = `<thead><tr>${ir ? `<th><input type="checkbox" id="mindJelol" aria-label="Mind"></th>` : ''}<th>Korlát</th><th>Hely</th><th>Állapot</th>${ir ? '<th>Ki, mikor</th>' : ''}</tr></thead><tbody>`
+  $('#lista').innerHTML = `<thead><tr>${ir ? `<th><input type="checkbox" id="mindJelol" aria-label="Mind"></th>` : ''}<th>Szám</th><th>Korlát</th><th>Hely</th><th>Állapot</th>${ir ? '<th>Ki, mikor</th>' : ''}</tr></thead><tbody>`
     + ks.map((k) => { const f = fokOf(k.id), a = A.st.allapot[k.id];
       return `<tr class="sor" data-id="${k.id}">${ir ? `<td><input type="checkbox" data-jelol="${k.id}" ${A.kijelolt.has(k.id) ? 'checked' : ''} aria-label="${k.id}"></td>` : ''}
-        <td><span class="kod">${k.em ? k.em + '. em · ' : ''}${k.tipus}</span></td><td class="halv">${k.hely}</td>
+        <td><span class="kod">${k.szam}</span></td><td>LK_${k.tipus}${k.id.split('-')[2] ? ' ' + k.id.split('-')[2] : ''}</td><td class="halv">${k.em ? k.em + '. em., ' : ''}${k.hely}</td>
         <td><i class="fok" style="background:${fokSzin(f)}"></i>${fokNev(f)}</td>${ir ? `<td class="halv">${a ? a.by + ', ' + ido(a.at) : ''}</td>` : ''}</tr>`; }).join('') + '</tbody>';
   $$('#lista [data-jelol]').forEach((c) => c.addEventListener('click', (e) => { e.stopPropagation(); c.checked ? A.kijelolt.add(c.dataset.jelol) : A.kijelolt.delete(c.dataset.jelol); tomegesSav(); H.kesz && H.szinez(); }));
   $('#mindJelol')?.addEventListener('click', (e) => { ks.forEach((k) => (e.target.checked ? A.kijelolt.add(k.id) : A.kijelolt.delete(k.id))); rajzolLista(); tomegesSav(); });

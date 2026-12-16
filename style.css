@@ -80,6 +80,7 @@ button:focus-visible,select:focus-visible,input:focus-visible,a:focus-visible{ou
 .szurok{display:flex;flex-wrap:wrap;gap:8px 14px;padding:10px 12px;background:var(--steel);position:sticky;top:0;z-index:4;border-bottom:1px solid var(--rule)}
 .szurok label{font-size:14px;color:var(--muted);display:flex;flex-direction:column;gap:2px}
 .szurok select{font:15px var(--body);padding:7px 8px;border:1px solid var(--rule);background:#fff;min-width:110px}
+.szurok input{font:16px var(--body);padding:7px 8px;border:1px solid var(--rule);background:#fff;width:170px}
 .lista-info{margin:8px 12px;color:var(--muted);font-size:14px}
 .tabla-doboz{padding:0 12px 90px}
 .lista{width:100%;border-collapse:collapse;background:var(--paper);font-size:15px}
