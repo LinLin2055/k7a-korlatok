@@ -426,7 +426,7 @@ const H = {
     this.cam.aspect = d.clientWidth / d.clientHeight; this.cam.updateProjectionMatrix();
   },
   alapNezet() {
-    const k = this.kozep, tav = window.innerWidth < 700 ? 175 : 118;
+    const k = this.kozep, tav = 118 * Math.max(1, 1.45 / (this.cam.aspect || 1.6));   // álló telefonon messzebbről
     this.cam.up.set(0, 1, 0);
     this.cam.position.set(k.x - tav * 0.70, k.y + tav * 0.30, k.z - tav * 0.62);  // északnyugatról, enyhén felülről
     this.c.target.copy(k); this.c.update();
