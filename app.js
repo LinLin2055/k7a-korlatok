@@ -82,20 +82,23 @@ class GitHubTar {
     if (!r.ok) {
       if (!this.b.token) {           // megtekintő: ha az API-korlát elfogyott, a nyers fájl is jó
         const n = await fetch(`https://raw.githubusercontent.com/${this.b.repo.owner}/${this.b.repo.name}/${this.b.repo.adat_ag}/status.enc`, { cache: 'no-store' });
-        if (n.ok) return JSON.parse(new TextDecoder().decode(await nyit(this.adatk, await n.arrayBuffer())));
+        if (n.ok) return JSON.parse(new TextDecoder().decode(await nyit(this.adatk, b64d(await n.text()))));
       }
       throw new Error(`Az állapot nem tölthető le (${r.status}).`);
     }
     const j = await r.json();
     this.sha = j.sha;
-    return JSON.parse(new TextDecoder().decode(await nyit(this.adatk, b64d(j.content))));
+    // a fájl maga is base64 szöveg (a GitHub fájl-API a bináris tartalmat elrontja)
+    const szoveg = new TextDecoder().decode(b64d(j.content));
+    return JSON.parse(new TextDecoder().decode(await nyit(this.adatk, b64d(szoveg))));
   }
   async ir(valtoztat) {
     if (!this.b.token) throw new Error('Ezzel a jelszóval csak megtekinteni lehet.');
     for (let probal = 0; probal < 6; probal++) {
       const st = await this.olvas();
       valtoztat(st);
-      const tartalom = b64e(await zar(this.adatk, new TextEncoder().encode(JSON.stringify(st))));
+      const szoveg = b64e(await zar(this.adatk, new TextEncoder().encode(JSON.stringify(st))));
+      const tartalom = b64e(new TextEncoder().encode(szoveg));
       const body = { message: 'frissítés', content: tartalom, branch: this.b.repo.adat_ag };
       if (this.sha) body.sha = this.sha;
       const r = await fetch(this.ut, { method: 'PUT', headers: { ...this.fejlec(), 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
