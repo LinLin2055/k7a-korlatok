@@ -56,7 +56,7 @@ async function boritekNyitas(jelszo) {
   for (const b of keys.boritekok) {
     try {
       const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64d(b.iv) }, k, b64d(b.ct));
-      return JSON.parse(new TextDecoder().decode(pt));
+      return { ...JSON.parse(new TextDecoder().decode(pt)), kiadas: keys.kiadas || '' };
     } catch { /* másik boríték */ }
   }
   return null;
@@ -94,7 +94,8 @@ class GitHubTar {
     return JSON.parse(new TextDecoder().decode(await nyit(this.adatk, b64d(szoveg))));
   }
   async ir(valtoztat) {
-    if (!this.b.token) throw new Error('Ezzel a jelszóval csak megtekinteni lehet.');
+    if (!this.b.token) throw new Error(this.b.szerep === 'megrendelo' ? 'Ezzel a jelszóval csak megtekinteni lehet.'
+      : 'A mentés még nincs bekapcsolva az oldalon (hiányzik a GitHub-kulcs). Szólj Csabának.');
     for (let probal = 0; probal < 6; probal++) {
       const st = await this.olvas();
       valtoztat(st);
@@ -127,7 +128,9 @@ const lathatoFok = (f) => (A.szerep === 'megrendelo' && f > 0 && f < MEGRENDELO_
 const fokNev = (f) => (A.szerep === 'megrendelo' && f < MEGRENDELO_ELREJT ? 'Gyártás / előkészítés alatt' : FOK[f].nev);
 const fokSzin = (f) => FOK[lathatoFok(f)].szin;
 const tipus = (k) => A.model.tipusok[k.tipus];
-const cim = (k) => k.em ? `${k.szam} · LK_${k.tipus}${k.id.split('-')[2] ? ' ' + k.id.split('-')[2] : ''}` : `LK_${k.tipus} – tartalék`;
+const mezo = (k) => k.id.split('-')[2] || '';
+const nev = (k) => `LK_${k.tipus}${mezo(k) ? ' ' + mezo(k) : ''}`;
+const cim = (k) => k.em ? `${nev(k)} · ${k.em}. emelet` : `LK_${k.tipus} – tartalék`;
 
 function uzen(sz, hiba = false, mp = 2600) {
   const u = $('#uzenet'); u.textContent = sz; u.classList.toggle('hiba', hiba); u.hidden = false;
@@ -170,7 +173,14 @@ $('#belepForm').addEventListener('submit', async (e) => {
 });
 (async () => {
   const m = localStorage.getItem('korlatkoveto-boritek');
-  if (m) { try { await belepes(JSON.parse(m), true); return; } catch { localStorage.removeItem('korlatkoveto-boritek'); } }
+  if (m) {
+    try {
+      const b = JSON.parse(m), keys = await (await fetch('data/keys.json', { cache: 'no-store' })).json();
+      if ((keys.kiadas || '') === (b.kiadas || '')) { await belepes(b, true); return; }
+      localStorage.removeItem('korlatkoveto-boritek');
+      $('#belepHiba').textContent = 'Az oldal frissült – kérlek, lépj be újra a jelszóval.';
+    } catch { localStorage.removeItem('korlatkoveto-boritek'); }
+  }
   $('#belepes').hidden = false; $('#jelszo').focus();
 })();
 
@@ -524,9 +534,9 @@ const H = {
       g.beginPath(); g.roundRect(3, 3, w - 6, h - 6, 14); g.fill(); g.stroke();
       g.fillStyle = FOK[f].szin; g.fillRect(5, 5, 22, h - 10);
       g.fillStyle = akt ? '#fff' : '#1d2327'; g.textAlign = 'center'; g.textBaseline = 'alphabetic';
-      g.font = 'bold 58px Arial, Helvetica, sans-serif'; g.fillText(x.k.szam, 142, 62);
-      g.font = 'bold 25px Arial, Helvetica, sans-serif'; g.fillStyle = akt ? '#fff' : '#56616a';
-      g.fillText(`${x.k.tipus}${x.k.id.split('-')[2] ? ' ' + x.k.id.split('-')[2] : ''}`, 142, 96);
+      g.font = 'bold 50px Arial, Helvetica, sans-serif'; g.fillText(x.k.tipus, 142, 58);
+      g.font = 'bold 27px Arial, Helvetica, sans-serif'; g.fillStyle = akt ? '#fff' : '#39434a';
+      g.fillText(`${x.k.em}. em${mezo(x.k) ? ' · ' + mezo(x.k) : ''}`, 142, 95);
     }, false);
     x.sp.material.map?.dispose(); x.sp.material.map = t; x.sp.material.needsUpdate = true;
   },
@@ -646,7 +656,7 @@ async function rajzol2d(ujEmelet = false) {
       <g stroke="transparent" class="vt">${vonal}</g>
       ${akt || jel ? `<g stroke="${akt ? '#e65100' : '#1d2327'}" class="vk">${vonal}</g>` : ''}
       <g stroke="${sz}" class="vl">${vonal}</g>
-      <text x="${tx}" y="${ty}" text-anchor="middle" dominant-baseline="middle" fill="#1d2327">${k.szam}<tspan class="sfx" fill="#56616a"> ${k.tipus}${k.id.split('-')[2] ? ' ' + k.id.split('-')[2] : ''}</tspan></text></g>`;
+      <text x="${tx}" y="${ty}" text-anchor="middle" dominant-baseline="middle" fill="#1d2327">${k.tipus}${mezo(k) ? `<tspan class="sfx" fill="#56616a"> ${mezo(k)}</tspan>` : ''}</text></g>`;
   }).join('');
 }
 (() => {
@@ -705,17 +715,17 @@ function szurt() {
   const q = $('#szKeres').value.trim().toLowerCase().replace(/\s+/g, '');
   return [...A.korlat.values()].filter((k) => (e === '' || k.em === +e) && (o === '' || k.oldal === o) && (t === '' || k.tipus === t)
     && (f === '' || lathatoFok(fokOf(k.id)) === +f)
-    && (!q || k.szam.toLowerCase().includes(q) || (k.tipus + (k.id.split('-')[2] || '')).toLowerCase().includes(q)))
-    .sort((a, b) => (a.em || 99) - (b.em || 99) || a.szam.localeCompare(b.szam));
+    && (!q || ('lk_' + k.tipus + mezo(k)).toLowerCase().includes(q.replace(/^lk_?/, 'lk_')) || (k.tipus + mezo(k)).toLowerCase().includes(q)))
+    .sort((a, b) => (a.em || 99) - (b.em || 99) || a.tipus.localeCompare(b.tipus) || mezo(a).localeCompare(mezo(b), 'hu', { numeric: true }));
 }
 function rajzolLista() {
   if (!A.model) return;
   const ks = szurt(), ir = A.szerep !== 'megrendelo', o = osszeg((k) => ks.includes(k));
   $('#listaInfo').textContent = `${ks.length} korlát · ${fmt(o.fm, 1)} m · ${fmt(o.kg)} kg` + (ir ? ' · jelöld be, amelyikeket egyszerre akarod állítani' : '');
-  $('#lista').innerHTML = `<thead><tr>${ir ? `<th><input type="checkbox" id="mindJelol" aria-label="Mind"></th>` : ''}<th>Szám</th><th>Korlát</th><th>Hely</th><th>Állapot</th>${ir ? '<th>Ki, mikor</th>' : ''}</tr></thead><tbody>`
+  $('#lista').innerHTML = `<thead><tr>${ir ? `<th><input type="checkbox" id="mindJelol" aria-label="Mind"></th>` : ''}<th>Korlát</th><th>Emelet</th><th>Hely</th><th>Állapot</th>${ir ? '<th>Ki, mikor</th>' : ''}</tr></thead><tbody>`
     + ks.map((k) => { const f = fokOf(k.id), a = A.st.allapot[k.id];
       return `<tr class="sor" data-id="${k.id}">${ir ? `<td><input type="checkbox" data-jelol="${k.id}" ${A.kijelolt.has(k.id) ? 'checked' : ''} aria-label="${k.id}"></td>` : ''}
-        <td><span class="kod">${k.szam}</span></td><td>LK_${k.tipus}${k.id.split('-')[2] ? ' ' + k.id.split('-')[2] : ''}</td><td class="halv">${k.em ? k.em + '. em., ' : ''}${k.hely}</td>
+        <td><span class="kod">${nev(k)}</span></td><td>${k.em ? k.em + '.' : 'tartalék'}</td><td class="halv">${k.hely}</td>
         <td><i class="fok" style="background:${fokSzin(f)}"></i>${fokNev(f)}</td>${ir ? `<td class="halv">${a ? a.by + ', ' + ido(a.at) : ''}</td>` : ''}</tr>`; }).join('') + '</tbody>';
   $$('#lista [data-jelol]').forEach((c) => c.addEventListener('click', (e) => { e.stopPropagation(); c.checked ? A.kijelolt.add(c.dataset.jelol) : A.kijelolt.delete(c.dataset.jelol); tomegesSav(); H.kesz && H.szinez(); }));
   $('#mindJelol')?.addEventListener('click', (e) => { ks.forEach((k) => (e.target.checked ? A.kijelolt.add(k.id) : A.kijelolt.delete(k.id))); rajzolLista(); tomegesSav(); });
