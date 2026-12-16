@@ -150,7 +150,7 @@ async function belepes(boritek, emlekezz) {
   $('#cim').textContent = A.model.projekt.nev;
   $('#menuKi').textContent = `${SZEREP[A.szerep].nev}${A.nev ? ' · ' + A.nev : ''}${helyi ? ' · HELYI PRÓBA' : ''}`;
   $$('[data-csak]').forEach((el) => (el.hidden = !el.dataset.csak.split(' ').includes(A.szerep)));
-  epitSzurok(); epitEmeletValasztok(); jelmagyarazat();
+  epitSzurok(); epitEmeletValasztok(); jelmagyarazat(); kpi();
   await frissit(true);
   valt(A.szerep === 'megrendelo' && A.nezet === 'naplo' ? 'haromd' : A.nezet);
   setInterval(() => { if (document.visibilityState === 'visible') frissit(); }, 60000);
